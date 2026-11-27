@@ -47,3 +47,5 @@ flowchart TB
     class DB storage
     class MQTT broker
 ```
+
+![MQTTDataSeries Architecture](docs/architecture.svg)
