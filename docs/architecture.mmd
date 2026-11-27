@@ -1,0 +1,36 @@
+
+flowchart TB
+    subgraph Devices["IoT Devices"]
+        D1["Sensor / Device 1"]
+        D2["Sensor / Device 2"]
+        DN["Other MQTT Devices"]
+    end
+
+    subgraph Broker["MQTT Broker"]
+        MQTT["MQTT Communication"]
+    end
+
+    subgraph App["MQTTDataSeries"]
+        MDS["Data Collection and Management"]
+        DB[("SQLite Database")]
+        MDS ---|"Stores and retrieves data"| DB
+    end
+
+    MANAGER["MQTT Manager /<br/>MQTT Client"]
+
+    D1 -->|"Measurements"| MQTT
+    D2 -->|"Measurements"| MQTT
+    DN -->|"Measurements"| MQTT
+
+    MQTT <-->|"MQTT messages"| MDS
+    MANAGER <-->|"MQTT commands and data"| MQTT
+
+    classDef device fill:#e1f0ff,stroke:#3679b9,color:#1a1a1a
+    classDef application fill:#e5f4e5,stroke:#459b52,color:#1a1a1a
+    classDef storage fill:#fff0d9,stroke:#c58b32,color:#1a1a1a
+    classDef broker fill:#eee5fa,stroke:#8660b5,color:#1a1a1a
+
+    class D1,D2,DN device
+    class MDS application
+    class DB storage
+    class MQTT broker

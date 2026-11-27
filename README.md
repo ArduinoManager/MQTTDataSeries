@@ -9,3 +9,7 @@ MQTTDataSeries provides a lightweight and self-contained solution for monitoring
 The application also supports remote configuration and management through MQTT commands, allowing users to create, list, modify, and delete data series without directly accessing the host running the application.
 
 It can be used alongside MQTT Manager to build complete monitoring solutions, combining physical sensors, MQTT communication, local data logging, and graphical visualization.
+
+
+```mermaid
+architecture
