@@ -110,7 +110,7 @@ Creates a new data series or updates an existing configuration.
 
 **Parameters:**
 
-**name:** Unique name identifying the data series.
-**trigger_topic:** MQTT topic whose value change triggers a new record.
-**data_topics:** Array of MQTT topics containing additional measurements.
-**output_topic:** MQTT topic where collected data will be published.
+**name:** Unique name identifying the data series.<br>
+**trigger_topic:** MQTT topic whose value change triggers a new record.<br>
+**data_topics:** Array of MQTT topics containing additional measurements.<br>
+**output_topic:** MQTT topic where collected data will be published.<br>
