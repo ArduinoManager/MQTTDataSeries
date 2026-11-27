@@ -1,4 +1,3 @@
-
 import os
 import json
 import re
@@ -14,7 +13,7 @@ import paho.mqtt.client as mqtt
 # --------------------------------------------------
 
 MQTT_BROKER = "<MQTT broker ip address>"
-MQTT_PORT = 8883
+MQTT_PORT = <1883 | 8883>
 MQTT_USERNAME = os.getenv("MQTT_USERNAME", "<user>")
 MQTT_PASSWORD = os.getenv("MQTT_PASSWORD", "<password>")
 
@@ -32,15 +31,29 @@ DATABASE = "/opt/MQTTDataSeries/MQTTDataSeries.db"
 db = sqlite3.connect(DATABASE, check_same_thread=False)
 db_lock = threading.Lock()
 
-with db:
+with db_lock:
     db.execute("""
         CREATE TABLE IF NOT EXISTS configurations (
             name TEXT PRIMARY KEY,
+            topics_base TEXT NOT NULL DEFAULT '',
             trigger_topic TEXT NOT NULL,
             data_topics TEXT NOT NULL,
             output_topic TEXT NOT NULL
         )
     """)
+
+    # Migrate databases created by earlier versions.
+    columns = {
+        row[1] for row in db.execute(
+            "PRAGMA table_info(configurations)"
+        ).fetchall()
+    }
+
+    if "topics_base" not in columns:
+        db.execute("""
+            ALTER TABLE configurations
+            ADD COLUMN topics_base TEXT NOT NULL DEFAULT ''
+        """)
 
     db.execute("""
         CREATE TABLE IF NOT EXISTS measurements (
@@ -57,47 +70,90 @@ with db:
         ON measurements(configuration, id)
     """)
 
+    db.commit()
+
 
 # --------------------------------------------------
-# Configuration and in-memory data
+# Configuration and in-memory measurement state
 # --------------------------------------------------
 
 configurations = {}
-latest_values = {}
+
+# Data values received after the current trigger only.
+cycle_values = {}
+
+# None means that no trigger is currently waiting for data.
+pending_triggers = {}
 
 configuration_lock = threading.RLock()
+
+
+# --------------------------------------------------
+# Topic helpers
+# --------------------------------------------------
+
+def normalize_topic(topic):
+    return topic.strip().strip("/")
+
+
+def compose_topic(topics_base, topic):
+    """
+    Return the complete MQTT topic for a topic relative to topicsBase.
+    An empty topicsBase leaves the topic unchanged.
+    """
+
+    base = normalize_topic(topics_base)
+    relative = normalize_topic(topic)
+
+    if not base:
+        return relative
+
+    if not relative:
+        return base
+
+    return f"{base}/{relative}"
 
 
 def load_configurations():
     with db_lock:
         rows = db.execute("""
-            SELECT name, trigger_topic, data_topics, output_topic
+            SELECT name, topics_base, trigger_topic, data_topics, output_topic
             FROM configurations
         """).fetchall()
 
     with configuration_lock:
         configurations.clear()
-        latest_values.clear()
+        cycle_values.clear()
+        pending_triggers.clear()
 
-        for name, trigger_topic, data_topics, output_topic in rows:
+        for name, topics_base, trigger_topic, data_topics, output_topic in rows:
+            topics_base = normalize_topic(topics_base or "")
+            relative_data_topics = json.loads(data_topics)
+
             configurations[name] = {
+                "topics_base": topics_base,
                 "trigger_topic": trigger_topic,
-                "data_topics": json.loads(data_topics),
-                "output_topic": output_topic
+                "data_topics": relative_data_topics,
+                "output_topic": output_topic,
+                "full_trigger_topic": compose_topic(topics_base, trigger_topic),
+                "full_data_topics": [
+                    compose_topic(topics_base, topic)
+                    for topic in relative_data_topics
+                ],
+                "full_output_topic": compose_topic(topics_base, output_topic)
             }
 
-            latest_values[name] = {}
+            cycle_values[name] = {}
+            pending_triggers[name] = None
 
 
 def get_subscribed_topics():
-    topics = set()
+    topics = {TOPIC_COMMAND}
 
     with configuration_lock:
         for config in configurations.values():
-            topics.add(config["trigger_topic"])
-            topics.update(config["data_topics"])
-
-    topics.add(TOPIC_COMMAND)
+            topics.add(config["full_trigger_topic"])
+            topics.update(config["full_data_topics"])
 
     return topics
 
@@ -119,7 +175,7 @@ def refresh_subscriptions():
 
 
 # --------------------------------------------------
-# Helpers
+# General helpers
 # --------------------------------------------------
 
 def timestamp_now():
@@ -145,14 +201,12 @@ def compact_values_json(message):
     Keep the values arrays on a single line in the exported JSON.
     """
 
-    message = re.sub(
+    return re.sub(
         r'"values": \[\n\s*(.*?)\n\s*\]',
         lambda match: '"values": [' + match.group(1).strip() + ']',
         message,
         flags=re.DOTALL
     )
-
-    return message
 
 
 # --------------------------------------------------
@@ -161,12 +215,17 @@ def compact_values_json(message):
 
 def configure(payload):
     name = payload.get("name")
+    topics_base = payload.get("topicsBase", "")
     trigger_topic = payload.get("trigger_topic")
     data_topics = payload.get("data_topics")
     output_topic = payload.get("output_topic")
 
     if not isinstance(name, str) or not name.strip():
         print("Configure error: missing or invalid name")
+        return
+
+    if not isinstance(topics_base, str):
+        print("Configure error: topicsBase must be a string")
         return
 
     if not isinstance(trigger_topic, str) or not trigger_topic.strip():
@@ -186,28 +245,42 @@ def configure(payload):
         return
 
     name = name.strip()
-    trigger_topic = trigger_topic.strip()
-    output_topic = output_topic.strip()
+    topics_base = normalize_topic(topics_base)
+    trigger_topic = normalize_topic(trigger_topic)
+    output_topic = normalize_topic(output_topic)
 
     data_topics = list(dict.fromkeys(
-        topic.strip() for topic in data_topics
+        normalize_topic(topic) for topic in data_topics
     ))
 
-    if trigger_topic in data_topics:
+    if not trigger_topic or not output_topic or any(not topic for topic in data_topics):
+        print("Configure error: topic names cannot be empty")
+        return
+
+    full_trigger_topic = compose_topic(topics_base, trigger_topic)
+    full_data_topics = [
+        compose_topic(topics_base, topic)
+        for topic in data_topics
+    ]
+    full_output_topic = compose_topic(topics_base, output_topic)
+
+    if full_trigger_topic in full_data_topics:
         print("Configure error: trigger_topic cannot be a data topic")
         return
 
     with db_lock:
         db.execute("""
             INSERT INTO configurations
-                (name, trigger_topic, data_topics, output_topic)
-            VALUES (?, ?, ?, ?)
+                (name, topics_base, trigger_topic, data_topics, output_topic)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(name) DO UPDATE SET
+                topics_base = excluded.topics_base,
                 trigger_topic = excluded.trigger_topic,
                 data_topics = excluded.data_topics,
                 output_topic = excluded.output_topic
         """, (
             name,
+            topics_base,
             trigger_topic,
             json.dumps(data_topics),
             output_topic
@@ -216,21 +289,24 @@ def configure(payload):
 
     with configuration_lock:
         configurations[name] = {
+            "topics_base": topics_base,
             "trigger_topic": trigger_topic,
             "data_topics": data_topics,
-            "output_topic": output_topic
+            "output_topic": output_topic,
+            "full_trigger_topic": full_trigger_topic,
+            "full_data_topics": full_data_topics,
+            "full_output_topic": full_output_topic
         }
 
-        # Preserve cached values for topics that remain configured
-        previous_values = latest_values.get(name, {})
+        # A reconfiguration starts with a clean measurement cycle.
+        cycle_values[name] = {}
+        pending_triggers[name] = None
 
-        latest_values[name] = {
-            topic: previous_values[topic]
-            for topic in data_topics
-            if topic in previous_values
-        }
-
-    print(f"Configuration '{name}' saved")
+    print(f"Configuration '{name}' saved to database")
+    print(f"  Topics base: {topics_base or '(none)'}")
+    print(f"  Trigger: {full_trigger_topic}")
+    print(f"  Data topics: {full_data_topics}")
+    print(f"  Output: {full_output_topic}")
 
     refresh_subscriptions()
 
@@ -245,20 +321,18 @@ def delete_configuration(name):
             "DELETE FROM measurements WHERE configuration = ?",
             (name,)
         )
-
         db.execute(
             "DELETE FROM configurations WHERE name = ?",
             (name,)
         )
-
         db.commit()
 
     with configuration_lock:
         configurations.pop(name, None)
-        latest_values.pop(name, None)
+        cycle_values.pop(name, None)
+        pending_triggers.pop(name, None)
 
     print(f"Configuration '{name}' deleted")
-
     refresh_subscriptions()
 
 
@@ -270,8 +344,9 @@ def list_configurations():
 
         for name, config in configurations.items():
             print(f"\nConfiguration: {name}")
+            print(f"  Topics base: {config['topics_base'] or '(none)'}")
             print(f"  Trigger: {config['trigger_topic']}")
-            print(f"  Data topics:")
+            print("  Data topics:")
             for topic in config["data_topics"]:
                 print(f"    {topic}")
             print(f"  Output: {config['output_topic']}")
@@ -295,67 +370,79 @@ def save_measurement(name, trigger_value, values):
             json.dumps(trigger_value),
             json.dumps(values)
         ))
-
         db.commit()
 
     print(
-        f"{timestamp} | "
+        f"*** {timestamp} | "
         f"Configuration: {name} | "
         f"Trigger: {trigger_value} | "
-        f"Values: {values}"
+        f"Saved values: {values} ***"
     )
 
 
-def store_trigger(name, trigger_value):
-    with configuration_lock:
-        config = configurations.get(name)
-
-        if config is None:
-            return
-
-        cached_values = latest_values.get(name, {})
-
-        missing_topics = [
-            topic for topic in config["data_topics"]
-            if topic not in cached_values
-        ]
-
-        if missing_topics:
-            print(
-                f"Configuration '{name}': trigger received, "
-                f"but waiting for data from: {missing_topics}"
-            )
-            return
-
-        values = {
-            topic: cached_values[topic]
-            for topic in config["data_topics"]
-        }
-
-    save_measurement(name, trigger_value, values)
-
-
 def handle_data_topic(topic, value):
+    completed_measurements = []
+
     with configuration_lock:
         for name, config in configurations.items():
-            if topic in config["data_topics"]:
-                latest_values[name][topic] = value
+            if topic not in config["full_data_topics"]:
+                continue
 
-                print(
-                    f"Configuration '{name}' | "
-                    f"{topic}: {value}"
+            # Ignore data arriving before a trigger. This prevents old
+            # cached values from being used by a later trigger.
+            if pending_triggers.get(name) is None:
+                continue
+
+            relative_topic = config["data_topics"][
+                config["full_data_topics"].index(topic)
+            ]
+
+            cycle_values[name][relative_topic] = value
+
+            print(
+                f"Configuration '{name}' | "
+                f"{topic}: {value}"
+            )
+
+            if all(
+                data_topic in cycle_values[name]
+                for data_topic in config["data_topics"]
+            ):
+                values = {
+                    data_topic: cycle_values[name][data_topic]
+                    for data_topic in config["data_topics"]
+                }
+                trigger_value = pending_triggers[name]
+
+                # Clear the pending trigger before saving, so additional
+                # messages cannot save the same measurement a second time.
+                pending_triggers[name] = None
+                cycle_values[name] = {}
+
+                completed_measurements.append(
+                    (name, trigger_value, values)
                 )
+
+    for name, trigger_value, values in completed_measurements:
+        save_measurement(name, trigger_value, values)
 
 
 def handle_trigger_topic(topic, value):
     with configuration_lock:
         matching = [
             name for name, config in configurations.items()
-            if config["trigger_topic"] == topic
+            if config["full_trigger_topic"] == topic
         ]
 
-    for name in matching:
-        store_trigger(name, value)
+        for name in matching:
+            # Every trigger starts a new collection cycle.
+            pending_triggers[name] = value
+            cycle_values[name] = {}
+
+            print(
+                f"Configuration '{name}': trigger received on {topic}; "
+                f"waiting for data topics"
+            )
 
 
 # --------------------------------------------------
@@ -370,8 +457,9 @@ def publish_data(name):
             print(f"Unknown configuration: {name}")
             return
 
-        output_topic = config["output_topic"]
-        data_topics = config["data_topics"]
+        output_topic = config["full_output_topic"]
+        relative_data_topics = config["data_topics"]
+        relative_trigger_topic = config["trigger_topic"]
 
     with db_lock:
         rows = db.execute("""
@@ -381,10 +469,8 @@ def publish_data(name):
             ORDER BY id
         """, (name,)).fetchall()
 
-    labels = [
-        topic.rsplit("/", 1)[-1]
-        for topic in [config["trigger_topic"]] + data_topics
-    ]
+    # Labels contain the complete configured paths, excluding topicsBase.
+    labels = [relative_trigger_topic] + relative_data_topics
 
     payload = {
         "labels": labels,
@@ -399,7 +485,7 @@ def publish_data(name):
             "timestamp": timestamp,
             "values": [
                 trigger_value,
-                *[values[topic] for topic in data_topics]
+                *[values[topic] for topic in relative_data_topics]
             ]
         })
 
@@ -512,8 +598,10 @@ def on_message(client, userdata, message):
             handle_command(value)
             return
 
-        handle_data_topic(message.topic, value)
+        # A topic is configured as either a trigger or a data topic.
+        # Check the trigger first; configuration validation prevents overlap.
         handle_trigger_topic(message.topic, value)
+        handle_data_topic(message.topic, value)
 
     except Exception as e:
         print(f"Error processing MQTT message: {e}")
@@ -542,6 +630,7 @@ else:
 client.on_connect = on_connect
 client.on_message = on_message
 client.on_disconnect = on_disconnect
+
 
 # --------------------------------------------------
 # Startup

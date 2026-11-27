@@ -34,7 +34,39 @@ The device periodically publishes measurements to an MQTT broker:
 
 ### 2. Data Collection
 
-MQTTDataSeries is configured to save a new record whenever the value of the Environment/temperature topic changes. Therefore, each time a new temperature measurement is received, a record is created containing the temperature and the latest available humidity measurement.
+MQTTDataSeries continuously monitors the configured MQTT topics and collects the values required to build data records.
+
+The `trigger_topic` determines when a new data collection cycle starts. Whenever a message is received on this topic, MQTTDataSeries:
+
+1. Starts a new collection cycle and reads the value received on the trigger topic.
+2. Clears any values collected during the previous cycle.
+3. Waits for messages on all configured `data_topics`.
+4. Once a value has been received from every configured `data_topic`, combines the trigger value and the collected values into a new data record.
+5. Associates the record with a timestamp and stores it in the local database.
+
+Messages received on the `data_topics` before a trigger message are ignored. Messages received after the trigger update the corresponding values but do not independently trigger the acquisition of a new record.
+
+For example, with the configuration described above, a message on `Environment/temperature` starts a new collection cycle. MQTTDataSeries then waits for a message on `Environment/humidity`. Once both values are available, it stores a new record containing the temperature and humidity values.
+
+A new trigger message starts a new cycle, discarding any incomplete data from the previous cycle.
+
+### 3. Storage
+
+Once a new data record has been acquired, it is immediately stored in the local SQLite database.
+
+Each record contains:
+- **Timestamp:** Date and time when the record was acquired.
+- **Values:** Array containing the trigger value and the latest available values from the configured data topics.
+
+The following table illustrates the resulting records:
+
+| Timestamp | Temperature (°C) | Humidity (%) |
+|---|---:|---:|
+| 10:00:00 | 23.5 | 56.2 |
+| 10:01:00 | 23.7 | 56.5 |
+| 10:02:00 | 23.8 | 56.8 |
+
+In this example, each new temperature value triggers a record containing the temperature measurement and the most recently received humidity measurement.
 
 ### 3. Storage
 
@@ -57,8 +89,8 @@ Whenever it receives a publishing command, it retrieves the collected records an
 ```json
 {
     "labels": [
-        "temperature",
-        "humidity"
+        "Environment/temperature",
+        "Environment/humidity"
     ],
     "data": [
         {
@@ -105,17 +137,19 @@ Creates a new data series or updates an existing configuration.
 {
     "command": "configure",
     "name": "Environment Monitoring",
-    "trigger_topic": "Environment/temperature",
+    "topicsBase": "Environment",
+    "trigger_topic": "temperature",
     "data_topics": [
-        "Environment/humidity"
+        "humidity"
     ],
-    "output_topic": "Environment/data"
+    "output_topic": "data"
 }
 ```
 
 **Parameters:**
 
 **name:** Unique name identifying the data series.<br>
+**topicsBase:** Base MQTT topic used as a common prefix for the other topic parameters. The trigger_topic, data_topics, and output_topic values are specified relative to this base topic.<br>
 **trigger_topic:** MQTT topic whose value change triggers a new record.<br>
 **data_topics:** Array of MQTT topics containing additional measurements.<br>
 **output_topic:** MQTT topic where collected data will be published.<br>
@@ -138,10 +172,12 @@ Deletes a data series configuration and its associated measurements.
 
 **Payload:**
 
+```json
 {
     "command": "delete",
     "name": "Environment Monitoring"
 }
+```
 
 The configuration and its associated data are permanently removed.
 
