@@ -1,14 +1,16 @@
 # MQTTDataSeries
 
-MQTTDataSeries is a Python-based application designed to collect, store, and manage time-series data received from an MQTT broker.
+MQTTDataSeries is a Python-based application designed to collect, store, and manage time-series data received from an MQTT broker. It records measurements in a local SQLite database and allows collected data to be published as JSON documents through MQTT, making them available to other applications and devices for further processing and visualization.
 
-It subscribes to configurable MQTT topics, receives measurement data published by connected devices, and stores the collected information in a local SQLite database. Each data series can be configured independently, specifying the MQTT topics used to trigger data acquisition and those containing the measurements to be recorded.
+The application subscribes to configurable MQTT topics and receives measurement data published by connected devices. Each data series can be configured independently, specifying the MQTT topic used to trigger data acquisition and the topics containing the measurements to be recorded.
 
-MQTTDataSeries provides a lightweight and self-contained solution for monitoring and recording physical quantities from IoT devices. By storing data locally, it does not require an external database or cloud service, making it particularly suitable for home automation, electronics experiments, and IoT monitoring applications.
+Collected data can be published to configurable MQTT topics as JSON documents upon receiving a publishing command. This allows other MQTT clients and applications to retrieve and process the recorded time-series data.
+
+MQTTDataSeries provides a **lightweight and self-contained solution** for monitoring and recording physical quantities from IoT devices. Since all measurements are stored locally, it **does not require an external database or cloud service**, making it particularly suitable for home automation, experiments, and IoT monitoring applications.
 
 The application also supports remote configuration and management through MQTT commands, allowing users to create, list, modify, and delete data series without directly accessing the host running the application.
 
-It can be used alongside MQTT Manager to build complete monitoring solutions, combining physical sensors, MQTT communication, local data logging, and graphical visualization.
+MQTTDataSeries can be used alongside MQTT Manager to build complete monitoring solutions, combining physical sensors, MQTT communication, local data logging, and graphical visualization.
 
 ## Architecture
 
