@@ -80,13 +80,21 @@ MQTTDataSeries can be remotely controlled by publishing JSON commands to the fol
 MQTTDataSeries/command 
 ```
 
-The following commands are supported.
+The following commands are supported:
+
+| Command | Description |
+|---|---|
+| `configure` | Creates or updates a configuration |
+| `list` | Lists configured data series |
+| `publish` | Publishes collected measurements |
+| `purge` | Deletes collected measurements |
+| `delete` | Deletes a configuration and its data |
 
 ### 1. Configure
 
 Creates a new data series or updates an existing configuration.
 
-Payload:
+**Payload:**
 
 ```json
 {
@@ -100,12 +108,9 @@ Payload:
 }
 ```
 
-Parameters:
+**Parameters:**
 
-name: Unique name identifying the data series.
-
-trigger_topic: MQTT topic whose value change triggers a new record.
-
-data_topics: Array of MQTT topics containing additional measurements.
-
-output_topic: MQTT topic where collected data will be published.
+**name:** Unique name identifying the data series.
+**trigger_topic:** MQTT topic whose value change triggers a new record.
+**data_topics:** Array of MQTT topics containing additional measurements.
+**output_topic:** MQTT topic where collected data will be published.
