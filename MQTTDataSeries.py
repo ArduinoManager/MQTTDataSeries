@@ -174,6 +174,60 @@ def refresh_subscriptions():
             print(f"Subscription error: {result}")
 
 
+def generate_topic_labels(topics):
+    """
+    Generate short, unique labels from MQTT topics.
+
+    Uses the last topic component whenever possible.
+    If labels conflict, progressively includes preceding
+    components until all labels are unique.
+    """
+
+    components = [
+        normalize_topic(topic).split("/")
+        for topic in topics
+    ]
+
+    depths = [1] * len(components)
+
+    while True:
+        labels = [
+            "/".join(parts[-depth:])
+            for parts, depth in zip(components, depths)
+        ]
+
+        if len(labels) == len(set(labels)):
+            return labels
+
+        duplicates = {
+            label for label in labels
+            if labels.count(label) > 1
+        }
+
+        changed = False
+
+        for index, label in enumerate(labels):
+            if label in duplicates and depths[index] < len(components[index]):
+                depths[index] += 1
+                changed = True
+
+        if not changed:
+            # Identical complete topics are not expected,
+            # but keep labels unique if they occur.
+            counts = {}
+            unique_labels = []
+
+            for label in labels:
+                counts[label] = counts.get(label, 0) + 1
+                unique_labels.append(
+                    f"{label} ({counts[label]})"
+                    if counts[label] > 1 else label
+                )
+
+            return unique_labels
+
+
+
 # --------------------------------------------------
 # General helpers
 # --------------------------------------------------
@@ -469,8 +523,9 @@ def publish_data(name):
             ORDER BY id
         """, (name,)).fetchall()
 
-    # Labels contain the complete configured paths, excluding topicsBase.
-    labels = [relative_trigger_topic] + relative_data_topics
+    # Generate short, unique labels from the configured topics.
+    topics = [relative_trigger_topic] + relative_data_topics
+    labels = generate_topic_labels(topics)
 
     payload = {
         "labels": labels,
