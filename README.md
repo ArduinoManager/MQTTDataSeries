@@ -43,12 +43,13 @@ Example:
 | 10:01:00 | 23.7 | 56.5 |
 | 10:02:00 | 23.8 | 56.8 |
 
-### 3. Publishing
+### 4. Publishing
 
 MQTTDataSeries listens for publishing commands on a dedicated MQTT topic.
 
 Whenever it receives a publishing command, it retrieves the collected records and publishes them to a configured MQTT topic as a JSON document.
 
+```json
 {
     "labels": [
         "temperature",
@@ -69,4 +70,12 @@ Whenever it receives a publishing command, it retrieves the collected records an
         }
     ]
 }
+```
 
+## Command Topic
+
+MQTTDataSeries listens for commands on the following MQTT topic:
+
+```text
+MQTTDataSeries/command 
+```
