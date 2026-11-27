@@ -114,3 +114,31 @@ Creates a new data series or updates an existing configuration.
 **trigger_topic:** MQTT topic whose value change triggers a new record.<br>
 **data_topics:** Array of MQTT topics containing additional measurements.<br>
 **output_topic:** MQTT topic where collected data will be published.<br>
+
+### 2. List
+
+Returns the list of configured data series.
+
+**Payload:**
+
+```json
+{
+    "command": "list"
+}
+```
+
+
+### 3. Publish
+
+Publishes the collected records of a specified data series to its configured output topic.
+
+**Payload:**
+
+```json
+{
+    "command": "publish",
+    "name": "Environment Monitoring"
+}
+```
+
+The published JSON document contains the measurement labels and the collected records, including their timestamps and values.
