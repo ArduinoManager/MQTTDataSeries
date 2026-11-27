@@ -231,3 +231,141 @@ To stop the application, press `CTRL+C`.
 For continuous operation, MQTTDataSeries can also be configured as a system service using systemd on Linux.
 
 This allows the application to start automatically when the system boots and run in the background without requiring an open terminal.
+
+#### 1. Create the systemd Service
+
+First, determine the application directory and the Linux username:
+
+```bash
+whoami
+pwd
+```
+
+Create a systemd service configuration file:
+
+```bash
+sudo nano /etc/systemd/system/mqttdataseries.service
+```
+
+Add the following configuration:
+
+```ini
+[Unit]
+Description=MQTTDataSeries
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=YOUR_USERNAME
+WorkingDirectory=/home/YOUR_USERNAME/MQTTDataSeries
+ExecStart=/home/YOUR_USERNAME/MQTTDataSeries/venv/bin/python /home/YOUR_USERNAME/MQTTDataSeries/MQTTDataSeries.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Replace `YOUR_USERNAME` with your Linux username and adjust the application directory if necessary.
+
+If you are not using a Python virtual environment, replace the `ExecStart` command with:
+
+```ini
+ExecStart=/usr/bin/python3 /home/YOUR_USERNAME/MQTTDataSeries/MQTTDataSeries.py
+```
+
+Save the file and exit the editor.
+
+### 2. Enable and Start the Service
+
+Reload the systemd configuration:
+
+```bash
+sudo systemctl daemon-reload
+```
+
+Enable the service so that it starts automatically at boot:
+
+```bash
+sudo systemctl enable mqttdataseries
+```
+
+Start the service:
+
+```bash
+sudo systemctl start mqttdataseries
+```
+
+You can also enable and start it in a single command:
+
+```bash
+sudo systemctl enable --now mqttdataseries
+```
+
+### 3. Check the Service Status
+
+To check whether MQTTDataSeries is running:
+
+```bash
+sudo systemctl status mqttdataseries
+```
+
+The output indicates whether the service is active and displays information about its execution.
+
+### 4. View Application Logs
+
+MQTTDataSeries writes its standard output and error messages to the systemd journal.
+
+To display the logs:
+
+```bash
+sudo journalctl -u mqttdataseries
+```
+
+To follow the logs in real time:
+
+```bash
+sudo journalctl -u mqttdataseries -f
+```
+
+To display only the most recent 100 lines:
+
+```bash
+sudo journalctl -u mqttdataseries -n 100
+```
+
+Press `CTRL+C` to stop following the logs.
+
+### 5. Manage the Service
+
+The following commands can be used to manage MQTTDataSeries:
+
+| Command | Description |
+|---|---|
+| `sudo systemctl start mqttdataseries` | Start the service |
+| `sudo systemctl stop mqttdataseries` | Stop the service |
+| `sudo systemctl restart mqttdataseries` | Restart the service |
+| `sudo systemctl status mqttdataseries` | Check the service status |
+| `sudo systemctl enable mqttdataseries` | Enable automatic startup |
+| `sudo systemctl disable mqttdataseries` | Disable automatic startup |
+
+After modifying the Python script, restart the service to apply the changes:
+
+```bash
+sudo systemctl restart mqttdataseries
+```
+
+### 6. Remove the Service
+
+If you no longer want to run MQTTDataSeries as a system service:
+
+```bash
+sudo systemctl disable --now mqttdataseries
+sudo rm /etc/systemd/system/mqttdataseries.service
+sudo systemctl daemon-reload
+```
+
+This removes the systemd service configuration but does not delete the application or its SQLite database.
+
+
