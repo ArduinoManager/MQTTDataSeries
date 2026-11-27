@@ -277,7 +277,7 @@ ExecStart=/usr/bin/python3 /home/YOUR_USERNAME/MQTTDataSeries/MQTTDataSeries.py
 
 Save the file and exit the editor.
 
-### 2. Enable and Start the Service
+#### 2. Enable and Start the Service
 
 Reload the systemd configuration:
 
@@ -303,7 +303,7 @@ You can also enable and start it in a single command:
 sudo systemctl enable --now mqttdataseries
 ```
 
-### 3. Check the Service Status
+#### 3. Check the Service Status
 
 To check whether MQTTDataSeries is running:
 
@@ -313,7 +313,7 @@ sudo systemctl status mqttdataseries
 
 The output indicates whether the service is active and displays information about its execution.
 
-### 4. View Application Logs
+#### 4. View Application Logs
 
 MQTTDataSeries writes its standard output and error messages to the systemd journal.
 
@@ -337,7 +337,7 @@ sudo journalctl -u mqttdataseries -n 100
 
 Press `CTRL+C` to stop following the logs.
 
-### 5. Manage the Service
+#### 5. Manage the Service
 
 The following commands can be used to manage MQTTDataSeries:
 
@@ -356,7 +356,7 @@ After modifying the Python script, restart the service to apply the changes:
 sudo systemctl restart mqttdataseries
 ```
 
-### 6. Remove the Service
+#### 6. Remove the Service
 
 If you no longer want to run MQTTDataSeries as a system service:
 
