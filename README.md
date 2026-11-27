@@ -10,42 +10,63 @@ The application also supports remote configuration and management through MQTT c
 
 It can be used alongside MQTT Manager to build complete monitoring solutions, combining physical sensors, MQTT communication, local data logging, and graphical visualization.
 
-```mermaid
-flowchart TB
-    subgraph Devices["IoT Devices"]
-        D1["Sensor / Device 1"]
-        D2["Sensor / Device 2"]
-        DN["Other MQTT Devices"]
-    end
-
-    subgraph Broker["MQTT Broker"]
-        MQTT["MQTT Communication"]
-    end
-
-    subgraph App["MQTTDataSeries"]
-        MDS["Data Collection and Management"]
-        DB[("SQLite Database")]
-        MDS ---|"Stores and retrieves data"| DB
-    end
-
-    MANAGER["MQTT Manager /<br/>MQTT Client"]
-
-    D1 -->|"Measurements"| MQTT
-    D2 -->|"Measurements"| MQTT
-    DN -->|"Measurements"| MQTT
-
-    MQTT <-->|"MQTT messages"| MDS
-    MANAGER <-->|"MQTT commands and data"| MQTT
-
-    classDef device fill:#e1f0ff,stroke:#3679b9,color:#1a1a1a
-    classDef application fill:#e5f4e5,stroke:#459b52,color:#1a1a1a
-    classDef storage fill:#fff0d9,stroke:#c58b32,color:#1a1a1a
-    classDef broker fill:#eee5fa,stroke:#8660b5,color:#1a1a1a
-
-    class D1,D2,DN device
-    class MDS application
-    class DB storage
-    class MQTT broker
-```
+## Architecture
 
 ![MQTTDataSeries Architecture](docs/architecture.svg)
+
+## How It Works
+
+Consider an environmental monitoring device equipped with a temperature and humidity sensor.
+
+### 1. MQTT Data Sources
+
+The device periodically publishes measurements to an MQTT broker:
+
+| MQTT Topic | Description | Example Payload |
+|---|---|---|
+| `Environment/temperature` | Temperature (°C) | `23.5` |
+| `Environment/humidity` | Relative humidity (%) | `56.2` |
+
+### 2. Data Collection
+
+MQTTDataSeries is configured to save a new record whenever the value of the Environment/temperature topic changes. Therefore, each time a new temperature measurement is received, a record is created containing the temperature and the latest available humidity measurement.
+
+### 3. Storage
+
+The collected measurements are stored in a local SQLite database as time-series records.
+
+Example:
+
+| Timestamp | Temperature (°C) | Humidity (%) |
+|---|---:|---:|
+| 10:00:00 | 23.5 | 56.2 |
+| 10:01:00 | 23.7 | 56.5 |
+| 10:02:00 | 23.8 | 56.8 |
+
+### 3. Publishing
+
+MQTTDataSeries listens for publishing commands on a dedicated MQTT topic.
+
+Whenever it receives a publishing command, it retrieves the collected records and publishes them to a configured MQTT topic as a JSON document.
+
+{
+    "labels": [
+        "temperature",
+        "humidity"
+    ],
+    "data": [
+        {
+            "timestamp": "2026-11-27T10:00:00.000+00:00",
+  			"values": [23.5, 56.2]
+        },
+        {
+            "timestamp": "2026-11-27T10:01:00.000+00:00",
+  			"values": [23.7, 56.5]
+        },
+        {
+            "timestamp": "2026-11-27T10:02:00.000+00:00",
+  			"values": [23.8, 56.8]
+        }
+    ]
+}
+
