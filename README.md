@@ -72,10 +72,40 @@ Whenever it receives a publishing command, it retrieves the collected records an
 }
 ```
 
-## Command Topic
+## MQTTDataSeries Commands and configuration
 
-MQTTDataSeries listens for commands on the following MQTT topic:
+MQTTDataSeries can be remotely controlled by publishing JSON commands to the following MQTT topic:
 
 ```text
 MQTTDataSeries/command 
 ```
+
+The following commands are supported.
+
+### 1. Configure
+
+Creates a new data series or updates an existing configuration.
+
+Payload:
+
+```json
+{
+    "command": "configure",
+    "name": "Environment Monitoring",
+    "trigger_topic": "Environment/temperature",
+    "data_topics": [
+        "Environment/humidity"
+    ],
+    "output_topic": "Environment/data"
+}
+```
+
+Parameters:
+
+name: Unique name identifying the data series.
+
+trigger_topic: MQTT topic whose value change triggers a new record.
+
+data_topics: Array of MQTT topics containing additional measurements.
+
+output_topic: MQTT topic where collected data will be published.
