@@ -16,6 +16,12 @@ MQTTDataSeries can be used alongside MQTT Manager to build complete monitoring s
 
 ![MQTTDataSeries Architecture](docs/architecture.svg)
 
+
+<p align="center">
+  <img src="docs/architecture.svg" width="70%" alt="MQTTDataSeries Architecture">
+</p>
+
+
 ## How It Works
 
 Consider an environmental monitoring device equipped with a temperature and humidity sensor.
