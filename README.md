@@ -72,7 +72,7 @@ Whenever it receives a publishing command, it retrieves the collected records an
 }
 ```
 
-## MQTTDataSeries Commands and configuration
+## MQTTDataSeries Commands
 
 MQTTDataSeries can be remotely controlled by publishing JSON commands to the following MQTT topic:
 
@@ -177,10 +177,10 @@ MQTTDataSeries is a Python application that requires Python 3 and the Paho MQTT 
 
 Make sure Python 3 and pip are installed.
 
-Install the required dependency:
+Install the dependencies using:
 
 ```bash
-pip install paho-mqtt
+pip install -r requirements.txt
 ```
 
 It is recommended to use a Python virtual environment:
