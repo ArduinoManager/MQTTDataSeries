@@ -52,13 +52,13 @@ A new trigger message starts a new cycle, discarding any incomplete data from th
 
 ### 3. Storage
 
-Once a new data record has been acquired, it is immediately stored in the local SQLite database.
+Once a new data record has been acquired, it is immediately stored in the local SQLite database as a time-series record.
 
 Each record contains:
 - **Timestamp:** Date and time when the record was acquired.
 - **Values:** Array containing the trigger value and the latest available values from the configured data topics.
 
-The following table illustrates the resulting records:
+The following table illustrates an example of the stored records:
 
 | Timestamp | Temperature (°C) | Humidity (%) |
 |---|---:|---:|
@@ -67,18 +67,6 @@ The following table illustrates the resulting records:
 | 10:02:00 | 23.8 | 56.8 |
 
 In this example, each new temperature value triggers a record containing the temperature measurement and the most recently received humidity measurement.
-
-### 3. Storage
-
-The collected measurements are stored in a local SQLite database as time-series records.
-
-Example:
-
-| Timestamp | Temperature (°C) | Humidity (%) |
-|---|---:|---:|
-| 10:00:00 | 23.5 | 56.2 |
-| 10:01:00 | 23.7 | 56.5 |
-| 10:02:00 | 23.8 | 56.8 |
 
 ### 4. Publishing
 
