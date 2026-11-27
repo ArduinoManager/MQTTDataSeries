@@ -168,3 +168,66 @@ Deletes the collected measurements associated with a data series, while retainin
 ```
 
 The name parameter is optional. If omitted, the measurements of all configured data series are deleted.
+
+## Installation and Configuration
+
+MQTTDataSeries is a Python application that requires Python 3 and the Paho MQTT client library.
+
+### 1. Requirements
+
+Make sure Python 3 and pip are installed.
+
+Install the required dependency:
+
+```bash
+pip install paho-mqtt
+```
+
+It is recommended to use a Python virtual environment:
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install paho-mqtt
+```
+
+### 2. Configuration
+
+Before running MQTTDataSeries, open `MQTTDataSeries.py` and configure the application settings.
+
+In particular, configure the MQTT broker connection parameters according to your environment.
+
+You can also specify the SQLite database location by modifying the `DATABASE` constant.
+
+For example:
+
+```python
+DATABASE = "MQTTDataSeries.db"
+```
+
+If a relative path is used, the database file is created in the application's working directory.
+
+### 3. Running from the Command Line
+
+To start MQTTDataSeries, open a terminal, navigate to the directory containing `MQTTDataSeries.py`, and execute:
+
+```bash
+python3 MQTTDataSeries.py
+```
+
+If you are using a virtual environment:
+
+```bash
+source venv/bin/activate
+python MQTTDataSeries.py
+```
+
+Once started, MQTTDataSeries connects to the configured MQTT broker and begins collecting measurements.
+
+To stop the application, press `CTRL+C`.
+
+### 4. Running in the Background
+
+For continuous operation, MQTTDataSeries can also be configured as a system service using systemd on Linux.
+
+This allows the application to start automatically when the system boots and run in the background without requiring an open terminal.
