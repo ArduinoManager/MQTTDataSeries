@@ -86,9 +86,9 @@ The following commands are supported:
 |---|---|
 | `configure` | Creates or updates a configuration |
 | `list` | Lists configured data series |
+| `delete` | Deletes a configuration and its data |
 | `publish` | Publishes collected measurements |
 | `purge` | Deletes collected measurements |
-| `delete` | Deletes a configuration and its data |
 
 ### 1. Configure
 
@@ -127,8 +127,20 @@ Returns the list of configured data series.
 }
 ```
 
+### 3. Delete
 
-### 3. Publish
+Deletes a data series configuration and its associated measurements.
+
+**Payload:**
+
+{
+    "command": "delete",
+    "name": "Environment Monitoring"
+}
+
+The configuration and its associated data are permanently removed.
+
+### 4. Publish
 
 Publishes the collected records of a specified data series to its configured output topic.
 
@@ -142,3 +154,17 @@ Publishes the collected records of a specified data series to its configured out
 ```
 
 The published JSON document contains the measurement labels and the collected records, including their timestamps and values.
+
+### 5. Purge
+
+Deletes the collected measurements associated with a data series, while retaining its configuration.
+
+**Payload:**
+```json
+{
+    "command": "purge",
+    "name": "Environment Monitoring"
+}
+```
+
+The name parameter is optional. If omitted, the measurements of all configured data series are deleted.
