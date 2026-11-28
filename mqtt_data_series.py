@@ -17,8 +17,11 @@ MQTT_PORT = <1883 | 8883>
 MQTT_USERNAME = os.getenv("MQTT_USERNAME", "<user>")
 MQTT_PASSWORD = os.getenv("MQTT_PASSWORD", "<password>")
 
-# Set to None to use the system CA certificates
-MQTT_CA_CERT = "<path to Certification Authority Certificate>"
+# CA certificate path:
+# - None: use system CA certificates (TLS only)
+# - Path: use the provided CA certificate (TLS only)
+# - Ignored when using port 1883
+MQTT_CA_CERT = None  # or "<path to Certification Authority Certificate>"
 
 TOPIC_COMMAND = "MQTTDataSeries/command"
 
@@ -677,10 +680,13 @@ client = mqtt.Client(
 
 client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
 
-if MQTT_CA_CERT:
-    client.tls_set(ca_certs=MQTT_CA_CERT)
-else:
-    client.tls_set()
+if MQTT_PORT == 8883:
+    if MQTT_CA_CERT:
+        client.tls_set(ca_certs=MQTT_CA_CERT)
+    else:
+        client.tls_set()
+elif MQTT_PORT != 1883:
+    raise ValueError(f"Unsupported MQTT port: {MQTT_PORT}")
 
 client.on_connect = on_connect
 client.on_message = on_message
