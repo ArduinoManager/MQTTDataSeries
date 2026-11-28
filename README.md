@@ -251,6 +251,8 @@ Create the database directory:
 
 ```bash
 sudo mkdir -p /var/lib/mqtt_data_series
+sudo chown -R pi:pi /var/lib/mqtt_data_series
+chmod 755 /var/lib/mqtt_data_series
 ```
 
 The directory must be writable by the Linux user that runs the application. This allows SQLite to create and update the database file.
@@ -299,7 +301,7 @@ Wants=network-online.target
 Type=simple
 User=YOUR_USERNAME
 WorkingDirectory=/opt/mqtt_data_series
-ExecStart=/opt/mqtt_data_series/venv/bin/python /opt/mqtt_data_series/mqtt_data_series.py
+ExecStart=/opt/mqtt_data_series/venv/bin/python -u /opt/mqtt_data_series/mqtt_data_series.py
 Restart=on-failure
 RestartSec=5
 
