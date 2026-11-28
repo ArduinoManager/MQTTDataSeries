@@ -237,25 +237,55 @@ sudo /opt/mqtt_data_series/venv/bin/pip install -r /opt/mqtt_data_series/require
 
 ### 3. Configuration
 
-Before running MQTTDataSeries, open `/opt/mqtt_data_series/mqtt_data_series.py` and configure the application settings.
+Before running MQTTDataSeries, open `/opt/mqtt_data_series/mqtt_data_series.py` and configure the application settings according to your environment.
 
-In particular, configure the MQTT broker connection parameters according to your environment.
+**MQTT broker connection**
 
-You must also specify the SQLite database location by modifying the `DATABASE` constant:
+Configure the MQTT broker connection parameters as follows:
 
-```python
-DATABASE = "/var/lib/mqtt_data_series/mqtt_data_series.db"
-```
+- **MQTT_BROKER**: The IP address to which MQTTDataSeries will connect. 
+- **MQTT_PORT**: The MQTT broker listening port. Use `1883` for an unencrypted MQTT connection or `8883` for an MQTT connection secured with TLS.
+- **MQTT_USERNAME**: The username required to authenticate with the MQTT broker. Replace `<user>` with the username configured on the broker.
+- **MQTT_PASSWORD**: The password associated with the MQTT username. Replace `<password>` with the corresponding password.
 
-Create the database directory:
+**TLS configuration**
+
+The `MQTT_CA_CERT` parameter determines how the broker's TLS certificate is verified when using port `8883`:
+
+- Set it to `None` to use the system CA certificates.
+- Specify the path to a CA certificate file to use a particular Certificate Authority to verify the broker's certificate.
+- When using port `1883`, this parameter is ignored and TLS is not enabled.
+
+The following connection configurations are supported:
+
+| Connection type | MQTT port | CA certificate |
+|---|---:|---|
+| MQTT without TLS | `1883` | Not used |
+| MQTT over TLS using system CA certificates | `8883` | `None` |
+| MQTT over TLS using a provided CA certificate | `8883` | Path to CA certificate |
+
+**SQLite database**
+
+The SQLite database stores the configurations and collected measurements. Set the database location by modifying the `DATABASE` constant.
+
+The recommended location is `/var/lib/mqtt_data_series/mqtt_data_series.db`. This keeps persistent application data separate from the application files installed under `/opt/mqtt_data_series/`.
+
+Create the database directory and assign ownership to the Linux user running MQTTDataSeries (in this example, `pi`):
 
 ```bash
 sudo mkdir -p /var/lib/mqtt_data_series
-sudo chown -R pi:pi /var/lib/mqtt_data_series
-chmod 755 /var/lib/mqtt_data_series
+sudo chown -R <YOUR_USERNAME>:<YOUR_USERNAME> /var/lib/mqtt_data_series
+sudo chmod 755 /var/lib/mqtt_data_series
 ```
 
-The directory must be writable by the Linux user that runs the application. This allows SQLite to create and update the database file.
+Replace `YOUR_USERNAME` with the Linux username that will run the application.
+
+You must also specify the SQLite database location by modifying the DATABASE constant:
+
+```python
+DATABASE = "/var/lib/mqtt_data_series/mqtt_data_series.db"
+
+```
 
 ### 4. Running from the Command Line
 
