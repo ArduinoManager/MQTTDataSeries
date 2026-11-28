@@ -206,56 +206,68 @@ MQTTDataSeries is a Python application that requires Python 3 and the Paho MQTT 
 
 Make sure Python 3 and pip are installed.
 
-Install the dependencies using:
+It is recommended to use a Python virtual environment to keep the application's dependencies isolated.
+
+### 2. Installation
+
+Install the application under `/opt/mqtt_data_series`.
+
+Create the application directory:
 
 ```bash
-pip install -r requirements.txt
+sudo mkdir -p /opt/mqtt_data_series
 ```
 
-It is recommended to use a Python virtual environment:
+Copy the application files into this directory. The installation directory should contain at least:
+
+- `mqtt_data_series.py` — main application program
+- `requirements.txt` — Python dependencies
+
+Create a Python virtual environment:
 
 ```bash
-python3 -m venv venv
-source venv/bin/activate
-pip install paho-mqtt
+sudo python3 -m venv /opt/mqtt_data_series/venv
 ```
 
-### 2. Configuration
+Install the dependencies:
 
-Before running MQTTDataSeries, open `MQTTDataSeries.py` and configure the application settings.
+```bash
+sudo /opt/mqtt_data_series/venv/bin/pip install -r /opt/mqtt_data_series/requirements.txt
+```
+
+### 3. Configuration
+
+Before running MQTTDataSeries, open `/opt/mqtt_data_series/mqtt_data_series.py` and configure the application settings.
 
 In particular, configure the MQTT broker connection parameters according to your environment.
 
-You can also specify the SQLite database location by modifying the `DATABASE` constant.
-
-For example:
+You must also specify the SQLite database location by modifying the `DATABASE` constant:
 
 ```python
-DATABASE = "MQTTDataSeries.db"
+DATABASE = "/var/lib/mqtt_data_series/mqtt_data_series.db"
 ```
 
-If a relative path is used, the database file is created in the application's working directory.
-
-### 3. Running from the Command Line
-
-To start MQTTDataSeries, open a terminal, navigate to the directory containing `MQTTDataSeries.py`, and execute:
+Create the database directory:
 
 ```bash
-python3 MQTTDataSeries.py
+sudo mkdir -p /var/lib/mqtt_data_series
 ```
 
-If you are using a virtual environment:
+The directory must be writable by the Linux user that runs the application. This allows SQLite to create and update the database file.
+
+### 4. Running from the Command Line
+
+To start MQTTDataSeries, execute:
 
 ```bash
-source venv/bin/activate
-python MQTTDataSeries.py
+/opt/mqtt_data_series/venv/bin/python /opt/mqtt_data_series/mqtt_data_series.py
 ```
 
 Once started, MQTTDataSeries connects to the configured MQTT broker and begins collecting measurements.
 
 To stop the application, press `CTRL+C`.
 
-### 4. Running in the Background
+### 5. Running in the Background
 
 For continuous operation, MQTTDataSeries can also be configured as a system service using systemd on Linux.
 
@@ -263,17 +275,16 @@ This allows the application to start automatically when the system boots and run
 
 #### 1. Create the systemd Service
 
-First, determine the application directory and the Linux username:
+Determine the Linux username that will run the application:
 
 ```bash
 whoami
-pwd
 ```
 
 Create a systemd service configuration file:
 
 ```bash
-sudo nano /etc/systemd/system/mqttdataseries.service
+sudo nano /etc/systemd/system/mqtt_data_series.service
 ```
 
 Add the following configuration:
@@ -287,8 +298,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=YOUR_USERNAME
-WorkingDirectory=/home/YOUR_USERNAME/MQTTDataSeries
-ExecStart=/home/YOUR_USERNAME/MQTTDataSeries/venv/bin/python /home/YOUR_USERNAME/MQTTDataSeries/MQTTDataSeries.py
+WorkingDirectory=/opt/mqtt_data_series
+ExecStart=/opt/mqtt_data_series/venv/bin/python /opt/mqtt_data_series/mqtt_data_series.py
 Restart=on-failure
 RestartSec=5
 
@@ -296,13 +307,9 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Replace `YOUR_USERNAME` with your Linux username and adjust the application directory if necessary.
+Replace `YOUR_USERNAME` with the Linux username that will run the application.
 
-If you are not using a Python virtual environment, replace the `ExecStart` command with:
-
-```ini
-ExecStart=/usr/bin/python3 /home/YOUR_USERNAME/MQTTDataSeries/MQTTDataSeries.py
-```
+Ensure that this user has read and execute permissions for `/opt/mqtt_data_series` and write permissions for `/var/lib/mqtt_data_series`.
 
 Save the file and exit the editor.
 
@@ -317,19 +324,19 @@ sudo systemctl daemon-reload
 Enable the service so that it starts automatically at boot:
 
 ```bash
-sudo systemctl enable mqttdataseries
+sudo systemctl enable mqtt_data_series
 ```
 
 Start the service:
 
 ```bash
-sudo systemctl start mqttdataseries
+sudo systemctl start mqtt_data_series
 ```
 
 You can also enable and start it in a single command:
 
 ```bash
-sudo systemctl enable --now mqttdataseries
+sudo systemctl enable --now mqtt_data_series
 ```
 
 #### 3. Check the Service Status
@@ -337,7 +344,7 @@ sudo systemctl enable --now mqttdataseries
 To check whether MQTTDataSeries is running:
 
 ```bash
-sudo systemctl status mqttdataseries
+sudo systemctl status mqtt_data_series
 ```
 
 The output indicates whether the service is active and displays information about its execution.
@@ -349,22 +356,22 @@ MQTTDataSeries writes its standard output and error messages to the systemd jour
 To display the logs:
 
 ```bash
-sudo journalctl -u mqttdataseries
+sudo journalctl -u mqtt_data_series
 ```
 
 To follow the logs in real time:
 
 ```bash
-sudo journalctl -u mqttdataseries -f
+sudo journalctl -u mqtt_data_series -f
 ```
+
+Press `CTRL+C` to stop following the logs.
 
 To display only the most recent 100 lines:
 
 ```bash
-sudo journalctl -u mqttdataseries -n 100
+sudo journalctl -u mqtt_data_series -n 100
 ```
-
-Press `CTRL+C` to stop following the logs.
 
 #### 5. Manage the Service
 
@@ -372,17 +379,17 @@ The following commands can be used to manage MQTTDataSeries:
 
 | Command | Description |
 |---|---|
-| `sudo systemctl start mqttdataseries` | Start the service |
-| `sudo systemctl stop mqttdataseries` | Stop the service |
-| `sudo systemctl restart mqttdataseries` | Restart the service |
-| `sudo systemctl status mqttdataseries` | Check the service status |
-| `sudo systemctl enable mqttdataseries` | Enable automatic startup |
-| `sudo systemctl disable mqttdataseries` | Disable automatic startup |
+| `sudo systemctl start mqtt_data_series` | Start the service |
+| `sudo systemctl stop mqtt_data_series` | Stop the service |
+| `sudo systemctl restart mqtt_data_series` | Restart the service |
+| `sudo systemctl status mqtt_data_series` | Check the service status |
+| `sudo systemctl enable mqtt_data_series` | Enable automatic startup |
+| `sudo systemctl disable mqtt_data_series` | Disable automatic startup |
 
 After modifying the Python script, restart the service to apply the changes:
 
 ```bash
-sudo systemctl restart mqttdataseries
+sudo systemctl restart mqtt_data_series
 ```
 
 #### 6. Remove the Service
@@ -390,11 +397,18 @@ sudo systemctl restart mqttdataseries
 If you no longer want to run MQTTDataSeries as a system service:
 
 ```bash
-sudo systemctl disable --now mqttdataseries
-sudo rm /etc/systemd/system/mqttdataseries.service
+sudo systemctl disable --now mqtt_data_series
+sudo rm /etc/systemd/system/mqtt_data_series.service
 sudo systemctl daemon-reload
 ```
 
-This removes the systemd service configuration but does not delete the application or its SQLite database.
+This removes the systemd service configuration but does not delete the application files or the SQLite database.
 
+To completely uninstall MQTTDataSeries, you can also remove its application and database directories:
 
+```bash
+sudo rm -rf /opt/mqtt_data_series
+sudo rm -rf /var/lib/mqtt_data_series
+```
+
+**Warning:** Removing `/var/lib/mqtt_data_series` permanently deletes the collected data stored in the SQLite database.

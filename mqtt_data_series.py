@@ -26,7 +26,7 @@ TOPIC_COMMAND = "MQTTDataSeries/command"
 # SQLite configuration
 # --------------------------------------------------
 
-DATABASE = "/opt/MQTTDataSeries/MQTTDataSeries.db"
+DATABASE = "/var/lib/mqtt_data_series/mqtt_data_series.db"
 
 db = sqlite3.connect(DATABASE, check_same_thread=False)
 db_lock = threading.Lock()
