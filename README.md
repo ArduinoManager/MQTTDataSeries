@@ -270,7 +270,7 @@ The SQLite database stores the configurations and collected measurements. Set th
 
 The recommended location is `/var/lib/mqtt_data_series/mqtt_data_series.db`. This keeps persistent application data separate from the application files installed under `/opt/mqtt_data_series/`.
 
-Create the database directory and assign ownership to the Linux user running MQTTDataSeries (in this example, `pi`):
+Create the database directory and assign ownership to the Linux user running MQTTDataSeries:
 
 ```bash
 sudo mkdir -p /var/lib/mqtt_data_series
