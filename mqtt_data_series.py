@@ -1,5 +1,6 @@
 import os
 import json
+import math
 import re
 import sqlite3
 import threading
@@ -12,8 +13,8 @@ import paho.mqtt.client as mqtt
 # MQTT configuration
 # --------------------------------------------------
 
-MQTT_BROKER = "<MQTT broker ip address>"
-MQTT_PORT = <1883 | 8883>
+MQTT_BROKER = os.getenv("MQTT_BROKER", "<MQTT broker ip address>")
+MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))  # 1883 or 8883
 MQTT_USERNAME = os.getenv("MQTT_USERNAME", "<user>")
 MQTT_PASSWORD = os.getenv("MQTT_PASSWORD", "<password>")
 
@@ -40,23 +41,17 @@ with db_lock:
             name TEXT PRIMARY KEY,
             topics_base TEXT NOT NULL DEFAULT '',
             trigger_topic TEXT NOT NULL,
-            data_topics TEXT NOT NULL,
+            data_topics_left TEXT NOT NULL,
+            data_topics_right TEXT NOT NULL DEFAULT '[]',
             output_topic TEXT NOT NULL
         )
     """)
 
-    # Migrate databases created by earlier versions.
-    columns = {
-        row[1] for row in db.execute(
-            "PRAGMA table_info(configurations)"
-        ).fetchall()
-    }
-
-    if "topics_base" not in columns:
-        db.execute("""
-            ALTER TABLE configurations
-            ADD COLUMN topics_base TEXT NOT NULL DEFAULT ''
-        """)
+    # Do not silently use the old schema or destroy an existing database.
+    columns = {row[1] for row in db.execute("PRAGMA table_info(configurations)")}
+    if not {"data_topics_left", "data_topics_right"}.issubset(columns):
+        db.close()
+        raise RuntimeError("Old configuration schema: data_topics_left and data_topics_right are required. Stop the logger and move the database to a backup path before restarting.")
 
     db.execute("""
         CREATE TABLE IF NOT EXISTS measurements (
@@ -117,10 +112,26 @@ def compose_topic(topics_base, topic):
     return f"{base}/{relative}"
 
 
+def build_configuration(topics_base, trigger_topic, data_topics_left, data_topics_right, output_topic):
+    data_topics = data_topics_left + data_topics_right
+
+    return {
+        "topics_base": topics_base,
+        "trigger_topic": trigger_topic,
+        "data_topics_left": data_topics_left,
+        "data_topics_right": data_topics_right,
+        "data_topics": data_topics,
+        "output_topic": output_topic,
+        "full_trigger_topic": compose_topic(topics_base, trigger_topic),
+        "full_data_topics": [compose_topic(topics_base, topic) for topic in data_topics],
+        "full_output_topic": compose_topic(topics_base, output_topic)
+    }
+
+
 def load_configurations():
     with db_lock:
         rows = db.execute("""
-            SELECT name, topics_base, trigger_topic, data_topics, output_topic
+            SELECT name, topics_base, trigger_topic, data_topics_left, data_topics_right, output_topic
             FROM configurations
         """).fetchall()
 
@@ -129,23 +140,14 @@ def load_configurations():
         cycle_values.clear()
         pending_triggers.clear()
 
-        for name, topics_base, trigger_topic, data_topics, output_topic in rows:
-            topics_base = normalize_topic(topics_base or "")
-            relative_data_topics = json.loads(data_topics)
-
-            configurations[name] = {
-                "topics_base": topics_base,
-                "trigger_topic": trigger_topic,
-                "data_topics": relative_data_topics,
-                "output_topic": output_topic,
-                "full_trigger_topic": compose_topic(topics_base, trigger_topic),
-                "full_data_topics": [
-                    compose_topic(topics_base, topic)
-                    for topic in relative_data_topics
-                ],
-                "full_output_topic": compose_topic(topics_base, output_topic)
-            }
-
+        for name, topics_base, trigger_topic, data_topics_left, data_topics_right, output_topic in rows:
+            configurations[name] = build_configuration(
+                normalize_topic(topics_base or ""),
+                trigger_topic,
+                json.loads(data_topics_left),
+                json.loads(data_topics_right),
+                output_topic
+            )
             cycle_values[name] = {}
             pending_triggers[name] = None
 
@@ -254,13 +256,11 @@ def decode_value(payload):
 
 
 def compact_values_json(message):
-    """
-    Keep the values arrays on a single line in the exported JSON.
-    """
+    """Keep the flat values arrays on a single line in the exported JSON."""
 
     return re.sub(
-        r'"values": \[\n\s*(.*?)\n\s*\]',
-        lambda match: '"values": [' + match.group(1).strip() + ']',
+        r'"values": (\[.*?\])',
+        lambda match: '"values": ' + json.dumps(json.loads(match.group(1)), allow_nan=False),
         message,
         flags=re.DOTALL
     )
@@ -274,7 +274,8 @@ def configure(payload):
     name = payload.get("name")
     topics_base = payload.get("topicsBase", "")
     trigger_topic = payload.get("trigger_topic")
-    data_topics = payload.get("data_topics")
+    data_topics_left = payload.get("data_topics_left")
+    data_topics_right = payload.get("data_topics_right", [])
     output_topic = payload.get("output_topic")
 
     if not isinstance(name, str) or not name.strip():
@@ -289,13 +290,13 @@ def configure(payload):
         print("Configure error: missing or invalid trigger_topic")
         return
 
-    if not isinstance(data_topics, list) or not data_topics:
-        print("Configure error: data_topics must be a non-empty list")
-        return
-
-    if not all(isinstance(topic, str) and topic.strip() for topic in data_topics):
-        print("Configure error: invalid data topic")
-        return
+    for group_name, group in (("data_topics_left", data_topics_left), ("data_topics_right", data_topics_right)):
+        if not isinstance(group, list):
+            print(f"Configure error: {group_name} must be a list")
+            return
+        if not all(isinstance(topic, str) and normalize_topic(topic) for topic in group):
+            print(f"Configure error: invalid topic in {group_name}")
+            return
 
     if not isinstance(output_topic, str) or not output_topic.strip():
         print("Configure error: missing or invalid output_topic")
@@ -305,65 +306,81 @@ def configure(payload):
     topics_base = normalize_topic(topics_base)
     trigger_topic = normalize_topic(trigger_topic)
     output_topic = normalize_topic(output_topic)
+    data_topics_left = [normalize_topic(topic) for topic in data_topics_left]
+    data_topics_right = [normalize_topic(topic) for topic in data_topics_right]
 
-    data_topics = list(dict.fromkeys(
-        normalize_topic(topic) for topic in data_topics
-    ))
-
-    if not trigger_topic or not output_topic or any(not topic for topic in data_topics):
+    if not trigger_topic or not output_topic:
         print("Configure error: topic names cannot be empty")
         return
 
-    full_trigger_topic = compose_topic(topics_base, trigger_topic)
-    full_data_topics = [
-        compose_topic(topics_base, topic)
-        for topic in data_topics
-    ]
-    full_output_topic = compose_topic(topics_base, output_topic)
+    data_topics = data_topics_left + data_topics_right
 
-    if full_trigger_topic in full_data_topics:
+    if len(set(data_topics)) != len(data_topics):
+        print("Configure error: data topics must be unique across both groups")
+        return
+
+    config = build_configuration(topics_base, trigger_topic, data_topics_left, data_topics_right, output_topic)
+
+    if config["full_trigger_topic"] in config["full_data_topics"]:
         print("Configure error: trigger_topic cannot be a data topic")
         return
 
-    with db_lock:
-        db.execute("""
-            INSERT INTO configurations
-                (name, topics_base, trigger_topic, data_topics, output_topic)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(name) DO UPDATE SET
-                topics_base = excluded.topics_base,
-                trigger_topic = excluded.trigger_topic,
-                data_topics = excluded.data_topics,
-                output_topic = excluded.output_topic
-        """, (
-            name,
-            topics_base,
-            trigger_topic,
-            json.dumps(data_topics),
-            output_topic
-        ))
-        db.commit()
+    # A publish must never be treated as an incoming measurement or command.
+    input_topics = {config["full_trigger_topic"], *config["full_data_topics"]}
+    if TOPIC_COMMAND in input_topics or config["full_output_topic"] in input_topics | {TOPIC_COMMAND}:
+        print("Configure error: command, output and measurement topics must not overlap")
+        return
+
+    if any("+" in topic or "#" in topic or "\x00" in topic for topic in input_topics | {config["full_output_topic"]}):
+        print("Configure error: concrete MQTT topics are required (no wildcards)")
+        return
 
     with configuration_lock:
-        configurations[name] = {
-            "topics_base": topics_base,
-            "trigger_topic": trigger_topic,
-            "data_topics": data_topics,
-            "output_topic": output_topic,
-            "full_trigger_topic": full_trigger_topic,
-            "full_data_topics": full_data_topics,
-            "full_output_topic": full_output_topic
-        }
+        previous = configurations.get(name)
 
-        # A reconfiguration starts with a clean measurement cycle.
+        with db_lock:
+            # Regrouping or reordering is safe: stored values are keyed by topic.
+            # A different trigger or set of measured topics requires a purge.
+            if previous is not None:
+                changed = (
+                    previous["topics_base"] != topics_base
+                    or previous["trigger_topic"] != trigger_topic
+                    or set(previous["data_topics"]) != set(data_topics)
+                )
+                if changed and db.execute("SELECT 1 FROM measurements WHERE configuration = ? LIMIT 1", (name,)).fetchone():
+                    print(f"Configure error: purge '{name}' before changing its measured topics, trigger or base")
+                    return
+
+            db.execute("""
+                INSERT INTO configurations
+                    (name, topics_base, trigger_topic, data_topics_left, data_topics_right, output_topic)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    topics_base = excluded.topics_base,
+                    trigger_topic = excluded.trigger_topic,
+                    data_topics_left = excluded.data_topics_left,
+                    data_topics_right = excluded.data_topics_right,
+                    output_topic = excluded.output_topic
+            """, (
+                name,
+                topics_base,
+                trigger_topic,
+                json.dumps(data_topics_left),
+                json.dumps(data_topics_right),
+                output_topic
+            ))
+            db.commit()
+
+        configurations[name] = config
         cycle_values[name] = {}
         pending_triggers[name] = None
 
     print(f"Configuration '{name}' saved to database")
     print(f"  Topics base: {topics_base or '(none)'}")
-    print(f"  Trigger: {full_trigger_topic}")
-    print(f"  Data topics: {full_data_topics}")
-    print(f"  Output: {full_output_topic}")
+    print(f"  Trigger (first series on left axis): {config['full_trigger_topic']}")
+    print(f"  Data Topics Left: {data_topics_left}")
+    print(f"  Data Topics Right: {data_topics_right}")
+    print(f"  Output: {config['full_output_topic']}")
 
     refresh_subscriptions()
 
@@ -403,8 +420,11 @@ def list_configurations():
             print(f"\nConfiguration: {name}")
             print(f"  Topics base: {config['topics_base'] or '(none)'}")
             print(f"  Trigger: {config['trigger_topic']}")
-            print("  Data topics:")
-            for topic in config["data_topics"]:
+            print("  Data Topics Left (after trigger):")
+            for topic in config["data_topics_left"]:
+                print(f"    {topic}")
+            print("  Data Topics Right:")
+            for topic in config["data_topics_right"]:
                 print(f"    {topic}")
             print(f"  Output: {config['output_topic']}")
 
@@ -456,10 +476,20 @@ def handle_data_topic(topic, value):
 
             cycle_values[name][relative_topic] = value
 
+            missing_topics = [
+                data_topic for data_topic in config["data_topics"]
+                if data_topic not in cycle_values[name]
+            ]
+
             print(
-                f"Configuration '{name}' | "
-                f"{topic}: {value}"
+                f"Configuration '{name}': "
+                f"received {len(cycle_values[name])}/{len(config['data_topics'])} data values"
             )
+
+            if missing_topics:
+                print(f"  Still waiting for: {missing_topics}")
+            else:
+                print("  All data values received. Saving measurement.")
 
             if all(
                 data_topic in cycle_values[name]
@@ -485,22 +515,39 @@ def handle_data_topic(topic, value):
 
 
 def handle_trigger_topic(topic, value):
-    with configuration_lock:
-        matching = [
-            name for name, config in configurations.items()
-            if config["full_trigger_topic"] == topic
-        ]
+    completed_measurements = []
 
-        for name in matching:
-            # Every trigger starts a new collection cycle.
-            pending_triggers[name] = value
+    with configuration_lock:
+        for name, config in configurations.items():
+            if config["full_trigger_topic"] != topic:
+                continue
+
+            if pending_triggers.get(name) is not None:
+                missing_topics = [
+                    data_topic for data_topic in config["data_topics"]
+                    if data_topic not in cycle_values[name]
+                ]
+
+                print(f"WARNING: Configuration '{name}': previous measurement cycle incomplete")
+                print(f"  Previous trigger: {pending_triggers[name]}")
+                print(f"  Received values: {cycle_values[name]}")
+                print(f"  Missing topics: {missing_topics}")
+                print("  Discarding incomplete measurement")
+
             cycle_values[name] = {}
 
-            print(
-                f"Configuration '{name}': trigger received on {topic}; "
-                f"waiting for data topics"
-            )
+            if not config["data_topics"]:
+                pending_triggers[name] = None
+                completed_measurements.append((name, value, {}))
+            else:
+                pending_triggers[name] = value
 
+                print(f"Configuration '{name}': trigger received on {topic}")
+                print(f"  Trigger value: {value}")
+                print(f"  Waiting for topics: {config['full_data_topics']}")
+
+    for name, trigger_value, values in completed_measurements:
+        save_measurement(name, trigger_value, values)
 
 # --------------------------------------------------
 # Publishing
@@ -515,7 +562,8 @@ def publish_data(name):
             return
 
         output_topic = config["full_output_topic"]
-        relative_data_topics = config["data_topics"]
+        data_topics_left = config["data_topics_left"]
+        data_topics_right = config["data_topics_right"]
         relative_trigger_topic = config["trigger_topic"]
 
     with db_lock:
@@ -526,12 +574,17 @@ def publish_data(name):
             ORDER BY id
         """, (name,)).fetchall()
 
-    # Generate short, unique labels from the configured topics.
-    topics = [relative_trigger_topic] + relative_data_topics
-    labels = generate_topic_labels(topics)
+    # Generate labels jointly so they are unique across both groups.
+    topics_left = [relative_trigger_topic] + data_topics_left
+    topics_right = data_topics_right
+    labels = generate_topic_labels(topics_left + topics_right)
+    split_index = len(topics_left)
+    labels_left = labels[:split_index]
+    labels_right = labels[split_index:]
 
     payload = {
-        "labels": labels,
+        "topic_group_left": labels_left,
+        "topic_group_right": labels_right,
         "data": []
     }
 
@@ -539,29 +592,33 @@ def publish_data(name):
         trigger_value = json.loads(trigger_value)
         values = json.loads(values_json)
 
+        # Exactly the same order as topic_group_left + topic_group_right.
+        record_values = [
+            trigger_value,
+            *[values[topic] for topic in data_topics_left],
+            *[values[topic] for topic in data_topics_right]
+        ]
+
         payload["data"].append({
             "timestamp": timestamp,
-            "values": [
-                trigger_value,
-                *[values[topic] for topic in relative_data_topics]
-            ]
+            "values": record_values
         })
 
-    message = compact_values_json(
-        json.dumps(payload, indent=2)
-    )
+    # The Swift receiver expects numbers, not strings, booleans or NaN.
+    # Reject invalid samples at export, without deleting stored measurements.
+    valid_data = []
+    for record in payload["data"]:
+        if all(type(value) in (int, float) and math.isfinite(value) for value in record["values"]):
+            valid_data.append(record)
+        else:
+            print(f"Skipping non-numeric or non-finite measurement at {record['timestamp']}")
+    payload["data"] = valid_data
 
-    result = client.publish(
-        output_topic,
-        message,
-        qos=0
-    )
+    message = compact_values_json(json.dumps(payload, indent=2, allow_nan=False))
+    result = client.publish(output_topic, message, qos=0)
 
     if result.rc == mqtt.MQTT_ERR_SUCCESS:
-        print(
-            f"Published {len(rows)} records for '{name}' "
-            f"to {output_topic}"
-        )
+        print(f"Published {len(payload['data'])} records for '{name}' to {output_topic}")
     else:
         print(f"Publish error: {result.rc}")
 
@@ -583,6 +640,10 @@ def purge_configuration(name):
         )
         db.commit()
 
+    with configuration_lock:
+        cycle_values[name] = {}
+        pending_triggers[name] = None
+
     print(f"Measurements for '{name}' deleted")
 
 
@@ -590,6 +651,11 @@ def purge_all():
     with db_lock:
         db.execute("DELETE FROM measurements")
         db.commit()
+
+    with configuration_lock:
+        for name in configurations:
+            cycle_values[name] = {}
+            pending_triggers[name] = None
 
     print("All measurements deleted")
 

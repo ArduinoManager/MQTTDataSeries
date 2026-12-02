@@ -2,7 +2,7 @@
 
 MQTTDataSeries is a Python-based application designed to collect, store, and manage time-series data received from an MQTT broker. It records measurements in a local SQLite database and allows collected data to be published as JSON documents through MQTT, making them available to other applications and devices for further processing and visualization.
 
-The application subscribes to configurable MQTT topics and receives measurement data published by connected devices. Each data series can be configured independently, specifying the MQTT topic used to trigger data acquisition and the topics containing the measurements to be recorded.
+The application subscribes to configurable MQTT topics and receives measurement data published by connected devices. Each data series can be configured independently, specifying the MQTT topic used to trigger data acquisition and two groups of topics containing the measurements to be recorded. These groups allow applications such as MQTT Manager to display measurements on two independent vertical axes when their units or magnitudes differ.
 
 Collected data can be published to configurable MQTT topics as JSON documents upon receiving a publishing command. This allows other MQTT clients and applications to retrieve and process the recorded time-series data.
 
@@ -34,21 +34,38 @@ The device periodically publishes measurements to an MQTT broker:
 
 ### 2. Data Collection
 
+#### Data Topics Left and Data Topics Right
+
+MQTTDataSeries allows the measurements belonging to a data series to be organised into two groups:
+
+- **Data Topics Left (`data_topics_left`):** Additional measurements associated with the left Y-axis. The trigger topic is automatically included as the first measurement in this group.
+- **Data Topics Right (`data_topics_right`):** Measurements associated with the right Y-axis. This group is optional and can be left empty.
+
+The two groups are particularly useful when measurements have different units or significantly different numerical ranges. When such measurements are displayed on a single Y-axis, smaller values may be compressed near the X-axis, making their variations difficult to observe. Using two independent Y-axis scales allows both groups to remain readable while sharing the same time axis.
+
+For example, temperature (°C) and relative humidity (%) can be assigned to the left and right axes, respectively. Similarly, voltage (V) and current (A) can be assigned to different axes when monitoring an electrical system.
+
+Measurements with comparable units and numerical ranges can be assigned to the same group. If a single Y-axis is sufficient, all additional measurement topics can be assigned to `data_topics_left` and `data_topics_right` can be set to `[]` or omitted from the configuration.
+
+The grouping affects the organisation of the published data and its graphical representation, not the data collection process. MQTTDataSeries stores the original values without scaling or normalising them. Both groups are collected as part of the same acquisition cycle, and the receiving application determines the scale of each Y-axis.
+
+#### Measurement acquisition
+
 MQTTDataSeries continuously monitors the configured MQTT topics and collects the values required to build data records.
 
 The `trigger_topic` determines when a new data collection cycle starts. Whenever a message is received on this topic, MQTTDataSeries:
 
 1. Starts a new collection cycle and reads the value received on the trigger topic.
 2. Clears any values collected during the previous cycle.
-3. Waits for messages on all configured `data_topics`.
-4. Once a value has been received from every configured `data_topic`, combines the trigger value and the collected values into a new data record.
+3. Waits for messages on all configured topics in `data_topics_left` and `data_topics_right`.
+4. Once a value has been received from every configured data topic in both groups, combines the trigger value and the collected values into a new data record.
 5. Associates the record with a timestamp and stores it in the local database.
 
-Messages received on the `data_topics` before a trigger message are ignored. Messages received after the trigger update the corresponding values but do not independently trigger the acquisition of a new record.
+Messages received on either group of data topics before a trigger message are ignored. Messages received after the trigger update the corresponding values while a collection cycle is pending, but do not independently trigger the acquisition of a new record.
 
-For example, with the configuration described above, a message on `Environment/temperature` starts a new collection cycle. MQTTDataSeries then waits for a message on `Environment/humidity`. Once both values are available, it stores a new record containing the temperature and humidity values.
+For example, a message on `Environment/temperature` starts a new collection cycle. Temperature belongs to the left group because it is the trigger measurement. MQTTDataSeries then waits for a message on `Environment/humidity`, which is assigned to the right group. Once both values are available, it stores a new record containing the temperature and humidity values.
 
-A new trigger message starts a new cycle, discarding any incomplete data from the previous cycle.
+A new trigger message starts a new cycle, discarding any incomplete data from the previous cycle. If both additional data topic groups are empty, each trigger message is stored immediately as a record containing only the trigger value.
 
 ### 3. Storage
 
@@ -56,7 +73,8 @@ Once a new data record has been acquired, it is immediately stored in the local 
 
 Each record contains:
 - **Timestamp:** Date and time when the record was acquired.
-- **Values:** Array containing the trigger value and the latest available values from the configured data topics.
+- **Trigger value:** Value received on the trigger topic.
+- **Data values:** Values received on the configured data topics in both groups during the same acquisition cycle, stored by topic. The values are arranged into an ordered array when published.
 
 The following table illustrates an example of the stored records:
 
@@ -66,7 +84,7 @@ The following table illustrates an example of the stored records:
 | 10:01:00 | 23.7 | 56.5 |
 | 10:02:00 | 23.8 | 56.8 |
 
-In this example, each new temperature value triggers a record containing the temperature measurement and the most recently received humidity measurement.
+In this example, each temperature message starts a collection cycle. The record is stored once the humidity measurement for that cycle has been received.
 
 ### 4. Publishing
 
@@ -76,26 +94,61 @@ Whenever it receives a publishing command, it retrieves the collected records an
 
 ```json
 {
-    "labels": [
-        "Environment/temperature",
-        "Environment/humidity"
+    "topic_group_left": [
+        "temperature"
+    ],
+    "topic_group_right": [
+        "humidity"
     ],
     "data": [
         {
             "timestamp": "2026-11-27T10:00:00.000+00:00",
-  			"values": [23.5, 56.2]
+            "values": [23.5, 56.2]
         },
         {
             "timestamp": "2026-11-27T10:01:00.000+00:00",
-  			"values": [23.7, 56.5]
+            "values": [23.7, 56.5]
         },
         {
             "timestamp": "2026-11-27T10:02:00.000+00:00",
-  			"values": [23.8, 56.8]
+            "values": [23.8, 56.8]
         }
     ]
 }
 ```
+
+The published JSON document contains three elements:
+
+| Element | Description |
+|---|---|
+| `topic_group_left` | Ordered array of measurement labels associated with the left Y-axis. The trigger measurement is always the first element. |
+| `topic_group_right` | Ordered array of measurement labels associated with the right Y-axis. This array is empty when a secondary axis is not required. |
+| `data` | Array of recorded measurements, each containing a timestamp and an ordered array of values. |
+
+MQTTDataSeries generates short labels from the configured topics, using additional topic components when necessary to make the labels unique across both groups.
+
+For each record, the `values` array follows the order of `topic_group_left` followed by `topic_group_right`: the trigger value first, then the remaining left-group values, and finally the right-group values. This order is independent of the order in which the MQTT messages were received.
+
+In the example above, `values[0]` corresponds to `temperature` (left axis) and `values[1]` corresponds to `humidity` (right axis). MQTT Manager can display temperature and humidity on two independent Y-axis scales, using the same timestamps on the X-axis.
+
+**Single-axis configuration**
+
+If no secondary axis is required, the published JSON retains the same structure, but `topic_group_right` is an empty array:
+
+```json
+{
+    "topic_group_left": ["temperature", "humidity"],
+    "topic_group_right": [],
+    "data": [
+        {
+            "timestamp": "2026-11-27T10:00:00.000+00:00",
+            "values": [23.5, 56.2]
+        }
+    ]
+}
+```
+
+In this case, both measurements are associated with the left Y-axis and MQTT Manager does not display a right Y-axis. The published data always contains both group keys, even when `topic_group_right` is empty.
 
 ## MQTTDataSeries Commands
 
@@ -127,7 +180,8 @@ Creates a new data series or updates an existing configuration.
     "name": "Environment Monitoring",
     "topicsBase": "Environment",
     "trigger_topic": "temperature",
-    "data_topics": [
+    "data_topics_left": [],
+    "data_topics_right": [
         "humidity"
     ],
     "output_topic": "data"
@@ -137,14 +191,37 @@ Creates a new data series or updates an existing configuration.
 **Parameters:**
 
 **name:** Unique name identifying the data series.<br>
-**topicsBase:** Base MQTT topic used as a common prefix for the other topic parameters. The trigger_topic, data_topics, and output_topic values are specified relative to this base topic.<br>
-**trigger_topic:** MQTT topic whose value change triggers a new record.<br>
-**data_topics:** Array of MQTT topics containing additional measurements.<br>
+**topicsBase:** Base MQTT topic used as a common prefix for the other topic parameters. The `trigger_topic`, `data_topics_left`, `data_topics_right`, and `output_topic` values are specified relative to this base topic. An empty base leaves the topics unchanged.<br>
+**trigger_topic:** MQTT topic whose received message starts a new acquisition cycle. Its value is automatically included as the first measurement in the left group.<br>
+**data_topics_left:** Array of MQTT topics containing additional measurements associated with the left Y-axis. This parameter is required, but the array can be empty because the trigger measurement is already included.<br>
+**data_topics_right:** Array of MQTT topics containing measurements associated with the right Y-axis. This parameter is optional and can be omitted or set to `[]` when a single Y-axis is sufficient.<br>
 **output_topic:** MQTT topic where collected data will be published.<br>
+
+The trigger topic must not be repeated in either group, and each data topic must be unique across both groups.
+
+In this example, `temperature` is automatically assigned to the left Y-axis and `humidity` is assigned to the right Y-axis. The resulting published JSON contains `topic_group_left: ["temperature"]` and `topic_group_right: ["humidity"]`.
+
+**Single-axis configuration:**
+
+To assign both measurements to the left Y-axis instead, use the following configuration:
+
+```json
+{
+    "command": "configure",
+    "name": "Environment Monitoring",
+    "topicsBase": "Environment",
+    "trigger_topic": "temperature",
+    "data_topics_left": ["humidity"],
+    "data_topics_right": [],
+    "output_topic": "data"
+}
+```
+
+Changing the group assignment or order of existing topics does not require deleting the collected measurements, provided the trigger topic, base topic and set of measured topics remain unchanged. Changing any of these requires purging existing measurements first.
 
 ### 2. List
 
-Returns the list of configured data series.
+Displays the list of configured data series in the application console, including the trigger topic and the two data topic groups.
 
 **Payload:**
 
@@ -182,7 +259,7 @@ Publishes the collected records of a specified data series to its configured out
 }
 ```
 
-The published JSON document contains the measurement labels and the collected records, including their timestamps and values.
+The published JSON document contains `topic_group_left`, `topic_group_right`, and the collected records, including their timestamps and values. The `values` array in each record follows the order of the left group followed by the right group. If the right group is not configured, `topic_group_right` is published as an empty array.
 
 ### 5. Purge
 
